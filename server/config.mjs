@@ -25,6 +25,16 @@ export function isLocalUrl(value) {
   }
 }
 
+function resolveTimeoutMs(value, fallback) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return fallback
+  }
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 1000 && parsed <= 600000
+    ? Math.round(parsed)
+    : fallback
+}
+
 export function resolveLlmConfig(env = process.env) {
   const baseUrl = (env.LLM_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(
     /\/+$/,
@@ -32,11 +42,14 @@ export function resolveLlmConfig(env = process.env) {
   )
   const model = (env.LLM_MODEL ?? '').trim()
   const apiKey = (env.LLM_API_KEY ?? '').trim()
+  const local = isLocalUrl(baseUrl)
   return {
     baseUrl,
     model,
     apiKey,
-    configured: Boolean(model && (apiKey || isLocalUrl(baseUrl))),
+    configured: Boolean(model && (apiKey || local)),
+    // Local models can be slow to load into memory for the first request.
+    timeoutMs: resolveTimeoutMs(env.LLM_TIMEOUT_MS, local ? 120000 : 45000),
   }
 }
 

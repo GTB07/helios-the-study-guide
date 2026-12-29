@@ -161,17 +161,20 @@ The API listens on `http://127.0.0.1:8787` by default. Environment variables are
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL of an OpenAI-compatible API |
 | `LLM_MODEL` | — | Model name, e.g. `gpt-4o-mini` or `llama3.2` |
 | `LLM_API_KEY` | — | API key. Not required for a local endpoint such as Ollama |
+| `LLM_TIMEOUT_MS` | `120000` local, `45000` remote | Timeout for one AI request, in milliseconds |
 | `HOST` / `PORT` | `127.0.0.1` / `8787` | Where the API listens |
 | `DB_PATH` | `server/data/helios.sqlite` | SQLite database file (`:memory:` also works) |
 | `CORS_ORIGINS` | Local Vite/preview origins and `https://gtb07.github.io` | Comma-separated browser origins allowed to call the API |
 | `VITE_API_URL` | unset | Frontend setting read by Vite; set it to the API URL to switch the UI to AI mode |
 
-Example for a local Ollama model (no API key needed):
+Example for a local Ollama model (no API key needed). Use an exact model tag from `ollama list`; an unknown tag makes Ollama return a `404`:
 
 ```bash
 LLM_BASE_URL=http://127.0.0.1:11434/v1
-LLM_MODEL=llama3.2
+LLM_MODEL=llama3.2:3b
 ```
+
+`http://127.0.0.1:11434/v1` is **Ollama's** OpenAI-compatible base URL, not the HELIOS backend: opening it in a browser shows `404 page not found`, which is expected. The frontend talks to the HELIOS backend (`http://127.0.0.1:8787`), and the backend talks to Ollama.
 
 If `LLM_MODEL` is missing, or a remote `LLM_BASE_URL` has no `LLM_API_KEY`, the backend still runs and stores textbooks, but `/api/coach` returns `503 llm_not_configured`. The UI stays on the built-in local coach.
 
@@ -386,7 +389,7 @@ The unit suite covers the rolling seven-day boundary, real and impossible date v
 
 The backend suite covers environment parsing (including key-less local LLM endpoints), text normalisation, chunk sizing and overlap, search-term extraction, CORS allow/deny behaviour, `.txt` and real PDF uploads, FTS5 retrieval with page numbers, upload validation, textbook deletion and index cleanup, `/api/coach` validation and `503` when no LLM is configured, and the full LLM proxy flow against a mock OpenAI-compatible server (system prompt contents, retrieved excerpts, student context, history, citations, `502` on provider errors and malformed requests).
 
-Local end-to-end QA exercises the once-per-session entrance and its skip path, add, validation, refresh persistence, edit, delete/undo, search, subject filters, date filters, goal changes, required alerts, revision-map selection and subject prefill, JSON backup download, start fresh, load sample week, future-date validation and mobile navigation with no browser-console errors. It also checks theme switching and persistence, typed coach questions, the active `helios:state:v1` key, and migration from the legacy StudySprint key. Responsive QA checks every main view, the session and settings dialogs at six widths, runs a dark-theme overflow pass, and includes a reduced-motion pass that confirms the entrance is skipped. A separate full-stack browser pass against the local backend and a mock LLM checks AI answers with textbook citations, textbook upload and deletion through the UI, provider-failure fallback, the backend-offline fallback and the backend-without-LLM state. The latest local run passed all 31 Vitest tests (15 frontend, 16 backend), the full Playwright feature flow, every responsive viewport from 320px to 1440px in both themes, and the full-stack backend flow, with no unexpected console errors or horizontal overflow.
+Local end-to-end QA exercises the once-per-session entrance and its skip path, add, validation, refresh persistence, edit, delete/undo, search, subject filters, date filters, goal changes, required alerts, revision-map selection and subject prefill, JSON backup download, start fresh, load sample week, future-date validation and mobile navigation with no browser-console errors. It also checks theme switching and persistence, typed coach questions, the active `helios:state:v1` key, and migration from the legacy StudySprint key. Responsive QA checks every main view, the session and settings dialogs at six widths, runs a dark-theme overflow pass, and includes a reduced-motion pass that confirms the entrance is skipped. A separate full-stack browser pass against the local backend and a mock LLM checks AI answers with textbook citations, textbook upload and deletion through the UI, provider-failure fallback, the backend-offline fallback and the backend-without-LLM state. The latest local run passed all 32 Vitest tests (15 frontend, 17 backend), the full Playwright feature flow, every responsive viewport from 320px to 1440px in both themes, and the full-stack backend flow (mock LLM and a real local Ollama model), with no unexpected console errors or horizontal overflow.
 
 ## Deployment
 

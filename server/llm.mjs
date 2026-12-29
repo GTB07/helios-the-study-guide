@@ -64,7 +64,7 @@ export async function requestChatCompletion(config, messages) {
         messages,
         temperature: 0.4,
       }),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(config.timeoutMs ?? 45000),
     })
   } catch (error) {
     const reason =

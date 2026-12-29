@@ -99,6 +99,23 @@ describe('server config and text helpers', () => {
     ).toBe(true)
   })
 
+  it('gives local LLM endpoints a longer timeout and honors LLM_TIMEOUT_MS', () => {
+    const remote = resolveLlmConfig({
+      LLM_BASE_URL: 'https://api.openai.com/v1',
+      LLM_MODEL: 'gpt-test',
+      LLM_API_KEY: 'secret',
+    })
+    expect(remote.timeoutMs).toBe(45000)
+    const local = {
+      LLM_BASE_URL: 'http://127.0.0.1:11434/v1',
+      LLM_MODEL: 'llama-test',
+    }
+    expect(resolveLlmConfig(local).timeoutMs).toBe(120000)
+    expect(resolveLlmConfig({ ...local, LLM_TIMEOUT_MS: '2500' }).timeoutMs).toBe(2500)
+    expect(resolveLlmConfig({ ...local, LLM_TIMEOUT_MS: 'nope' }).timeoutMs).toBe(120000)
+    expect(resolveLlmConfig({ ...local, LLM_TIMEOUT_MS: '50' }).timeoutMs).toBe(120000)
+  })
+
   it('resolves local defaults and clamps an invalid port', () => {
     const config = resolveConfig({ PORT: 'nope' }, 'C:/example-root')
     expect(config.host).toBe('127.0.0.1')
@@ -346,6 +363,10 @@ describe('AI coach endpoint', () => {
           res.end(JSON.stringify({ error: { message: 'mock failure' } }))
           return
         }
+        if (llmMode === 'hang') {
+          // Leave the request open so the server's timeout fires.
+          return
+        }
         if (llmMode === 'empty') {
           res.writeHead(200, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify({ choices: [{ message: { content: '  ' } }] }))
@@ -371,6 +392,7 @@ describe('AI coach endpoint', () => {
         baseUrl: `${mockBase}/v1`,
         apiKey: 'test-key',
         model: 'mock-model',
+        timeoutMs: 1000,
       },
       corsOrigins: ['http://localhost:5173'],
     })
@@ -459,6 +481,18 @@ describe('AI coach endpoint', () => {
     })
     expect(empty.status).toBe(502)
     expect((await empty.json()).error.message).toContain('empty reply')
+
+    llmMode = 'hang'
+    const slow = await fetch(`${base}/api/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'What is osmosis?' }),
+    })
+    expect(slow.status).toBe(502)
+    const slowBody = await slow.json()
+    expect(slowBody.error.code).toBe('llm_error')
+    expect(slowBody.error.message).toContain('timed out')
+    llmMode = 'ok'
   })
 
   it('rejects malformed JSON and oversized questions', async () => {
