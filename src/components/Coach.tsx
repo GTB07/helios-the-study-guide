@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   BrainCircuit,
@@ -11,6 +11,13 @@ import {
   Sparkles,
   Target,
 } from 'lucide-react'
+import {
+  apiEnabled,
+  askAiCoach,
+  getBackendHealth,
+  type BackendHealth,
+  type CoachSource,
+} from '../lib/api'
 import {
   answerCoachPrompt,
   answerCoachQuestion,
@@ -27,6 +34,7 @@ import {
 } from '../lib/metrics'
 import type { StudySession } from '../lib/types'
 import { LearningMap } from './LearningMap'
+import { TextbookLibrary } from './TextbookLibrary'
 
 interface CoachProps {
   metrics: DashboardMetrics
@@ -36,10 +44,29 @@ interface CoachProps {
   onViewRecords: () => void
 }
 
+type CoachMode = 'local' | 'checking' | 'offline' | 'local-no-llm' | 'ai'
+
 interface ChatMessage {
   id: number
   role: 'coach' | 'student'
   text: string
+  sources?: CoachSource[]
+  pending?: boolean
+}
+
+function buildCoachContext(metrics: DashboardMetrics) {
+  return [
+    `Last 7 days: ${metrics.totalDurationLabel} across ${metrics.weekSubjectCount} ${
+      metrics.weekSubjectCount === 1 ? 'subject' : 'subjects'
+    } (weekly goal ${metrics.goalHours}h).`,
+    metrics.achieved
+      ? 'Weekly goal met.'
+      : `${metrics.remainingHoursLabel}h left to reach the weekly goal.`,
+    `Current streak: ${metrics.streak} ${metrics.streak === 1 ? 'day' : 'days'}.`,
+    metrics.weakest
+      ? `Lowest confidence: ${metrics.weakest.subject} at ${metrics.weakest.confidence}/5.`
+      : 'No confidence ratings logged yet.',
+  ].join(' ')
 }
 
 function InsightGlyph({ tone }: { tone: CoachInsight['tone'] }) {
@@ -52,12 +79,16 @@ function InsightGlyph({ tone }: { tone: CoachInsight['tone'] }) {
 function CoachChat({
   metrics,
   sessions,
+  mode,
 }: {
   metrics: DashboardMetrics
   sessions: StudySession[]
+  mode: CoachMode
 }) {
   const [asked, setAsked] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState('')
+  const [pending, setPending] = useState(false)
+  const [aiNotice, setAiNotice] = useState<string | null>(null)
   const counter = useRef(1)
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -100,28 +131,112 @@ function CoachChat({
     }
   }, [asked])
 
-  function addExchange(question: string, response: string) {
+  function addExchange(
+    question: string,
+    response: string,
+    sources?: CoachSource[],
+  ) {
     const baseId = counter.current
     counter.current += 2
     setAsked((current) => [
       ...current,
       { id: baseId, role: 'student', text: question },
-      { id: baseId + 1, role: 'coach', text: response },
+      { id: baseId + 1, role: 'coach', text: response, sources },
     ])
   }
 
+  async function askAi(question: string, localAnswer: () => string) {
+    if (pending) return
+    const history = asked
+      .filter((message) => !message.pending)
+      .slice(-6)
+      .map((message) => ({
+        role:
+          message.role === 'student'
+            ? ('user' as const)
+            : ('assistant' as const),
+        text: message.text,
+      }))
+    const baseId = counter.current
+    counter.current += 2
+    setAsked((current) => [
+      ...current,
+      { id: baseId, role: 'student', text: question },
+      {
+        id: baseId + 1,
+        role: 'coach',
+        text: 'Thinking through your question…',
+        pending: true,
+      },
+    ])
+    setPending(true)
+    setAiNotice(null)
+    try {
+      const result = await askAiCoach({
+        message: question,
+        context: buildCoachContext(metrics),
+        history,
+      })
+      setAsked((current) =>
+        current.map((message) =>
+          message.id === baseId + 1
+            ? {
+                ...message,
+                text: result.reply,
+                sources: result.sources,
+                pending: false,
+              }
+            : message,
+        ),
+      )
+    } catch (error) {
+      const reason =
+        error instanceof Error ? error.message : 'AI coach is unavailable.'
+      setAiNotice(`${reason} Answered with the local coach instead.`)
+      setAsked((current) =>
+        current.map((message) =>
+          message.id === baseId + 1
+            ? { ...message, text: localAnswer(), pending: false }
+            : message,
+        ),
+      )
+    } finally {
+      setPending(false)
+    }
+  }
+
   function ask(promptId: (typeof COACH_PROMPTS)[number]['id'], label: string) {
-    addExchange(label, answerCoachPrompt(promptId, metrics, sessions))
+    if (pending) return
+    if (mode !== 'ai') {
+      addExchange(label, answerCoachPrompt(promptId, metrics, sessions))
+      return
+    }
+    void askAi(label, () => answerCoachPrompt(promptId, metrics, sessions))
   }
 
   function askTypedQuestion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const question = draft.trim()
-    if (!question) return
-    addExchange(question, answerCoachQuestion(question, metrics, sessions))
+    if (!question || pending) return
     setDraft('')
     inputRef.current?.focus()
+    if (mode !== 'ai') {
+      addExchange(question, answerCoachQuestion(question, metrics, sessions))
+      return
+    }
+    void askAi(question, () => answerCoachQuestion(question, metrics, sessions))
   }
+
+  const pillLabel =
+    mode === 'ai'
+      ? 'AI ready'
+      : mode === 'checking'
+        ? 'Checking…'
+        : mode === 'offline'
+          ? 'Local fallback'
+          : mode === 'local-no-llm'
+            ? 'Local'
+            : 'Ready'
 
   return (
     <section className="panel coach-chat">
@@ -131,23 +246,47 @@ function CoachChat({
         </div>
         <div>
           <h2>Your study coach</h2>
-          <p>Local, private and built from your own log.</p>
+          <p>
+            {mode === 'ai'
+              ? 'Your study log, plus your uploaded textbooks.'
+              : 'Local, private and built from your own log.'}
+          </p>
         </div>
-        <span className="live-pill">
-          <span className="status-dot" /> Ready
+        <span
+          className={`live-pill${mode === 'offline' ? ' live-pill--offline' : ''}`}
+        >
+          <span className="status-dot" /> {pillLabel}
         </span>
       </div>
 
-      <div className="chat-stream" ref={scrollRef} aria-live="polite">
+      <div
+        className="chat-stream"
+        ref={scrollRef}
+        aria-live="polite"
+        aria-busy={pending}
+      >
         {[...opening, ...asked].map((message) => (
           <div
-            className={`chat-message chat-message--${message.role}`}
+            className={`chat-message chat-message--${message.role}${
+              message.pending ? ' is-pending' : ''
+            }`}
             key={message.id}
           >
             <span className="chat-message__tag">
               {message.role === 'coach' ? 'Coach' : 'You'}
             </span>
             <p>{message.text}</p>
+            {message.sources?.length ? (
+              <div className="chat-message__sources">
+                <span>Sources</span>
+                {message.sources.map((source, index) => (
+                  <span key={`${source.documentId}-${source.chunkIndex}`}>
+                    [{index + 1}] {source.documentName}
+                    {source.page ? `, p. ${source.page}` : ''}
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </div>
         ))}
       </div>
@@ -157,6 +296,7 @@ function CoachChat({
           <button
             type="button"
             key={prompt.id}
+            disabled={pending}
             onClick={() => ask(prompt.id, prompt.label)}
           >
             <Sparkles size={12} aria-hidden="true" />
@@ -183,16 +323,28 @@ function CoachChat({
         <button
           type="submit"
           className="coach-ask__send"
-          disabled={!draft.trim()}
+          disabled={!draft.trim() || pending}
           aria-label="Send question to coach"
         >
           <Send size={15} aria-hidden="true" />
         </button>
       </form>
 
+      {aiNotice ? (
+        <p className="coach-notice" role="status">
+          {aiNotice}
+        </p>
+      ) : null}
+
       <p className="console-note">
         <ShieldCheck size={13} aria-hidden="true" />
-        This is a transparent rule-based coach. Nothing leaves your browser.
+        {mode === 'ai'
+          ? 'AI answers come from your local backend and can cite uploaded textbooks. Only your question, recent chat and a short week summary are sent.'
+          : mode === 'local-no-llm'
+            ? 'Backend online, but no LLM is configured yet. Using the transparent local rule-based coach.'
+            : mode === 'offline'
+              ? 'Local AI backend is offline. Using the transparent rule-based coach — nothing leaves your browser.'
+              : 'This is a transparent rule-based coach. Nothing leaves your browser.'}
       </p>
     </section>
   )
@@ -207,6 +359,38 @@ export function Coach({
 }: CoachProps) {
   const insights = generateCoachInsights(metrics, sessions)
   const maxMinutes = Math.max(...metrics.dailyPoints.map((point) => point.minutes), 1)
+  const [backendState, setBackendState] = useState<
+    'checking' | 'ready' | 'offline'
+  >(apiEnabled ? 'checking' : 'offline')
+  const [health, setHealth] = useState<BackendHealth | null>(null)
+
+  const refreshHealth = useCallback(async () => {
+    if (!apiEnabled) return
+    try {
+      setHealth(await getBackendHealth())
+      setBackendState('ready')
+    } catch {
+      setHealth(null)
+      setBackendState('offline')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!apiEnabled) return
+    // Reading backend status is external synchronization.
+    // oxlint-disable-next-line react/set-state-in-effect
+    void refreshHealth()
+  }, [refreshHealth])
+
+  const coachMode: CoachMode = !apiEnabled
+    ? 'local'
+    : backendState === 'checking'
+      ? 'checking'
+      : backendState === 'offline'
+        ? 'offline'
+        : health?.llm.configured
+          ? 'ai'
+          : 'local-no-llm'
 
   return (
     <div className="page page--coach">
@@ -237,7 +421,7 @@ export function Coach({
       </header>
 
       <div className="coach-layout">
-        <CoachChat metrics={metrics} sessions={sessions} />
+        <CoachChat metrics={metrics} sessions={sessions} mode={coachMode} />
 
         <aside className="coach-aside">
           <section className="panel coach-week-panel">
@@ -324,6 +508,8 @@ export function Coach({
               </p>
             </section>
           ) : null}
+
+          <TextbookLibrary onLibraryChange={refreshHealth} />
         </aside>
       </div>
 

@@ -2,10 +2,10 @@
   "name": "helios-the-study-guide",
   "private": true,
   "version": "1.0.0",
-  "description": "HELIOS, the study guide: a local-first study planner with a weekly study trail, revision landscape, light and dark themes, smart alerts and JSON download.",
+  "description": "HELIOS, the study guide: a local-first study planner with a weekly study trail, revision landscape, light and dark themes, smart alerts, JSON download, and an optional local Node + SQLite AI coach with textbook RAG.",
   "license": "MIT",
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22.13"
   },
   "type": "module",
   "scripts": {
@@ -13,12 +13,17 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run"
+    "server": "node server/index.mjs",
+    "test": "vitest run",
+    "test:server": "vitest run tests/server.test.mjs"
   },
   "dependencies": {
+    "express": "^5.3.0",
     "lucide-react": "^1.88.0",
+    "multer": "^2.5.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "unpdf": "^3.1.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

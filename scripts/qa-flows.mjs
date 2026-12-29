@@ -237,6 +237,8 @@ console.log('PASS download data produces a valid HELIOS JSON backup')
 
 // Coach screen and prompt.
 await goCoach(page)
+assert.equal(await page.locator('.library-panel').count(), 0)
+assert.match(await page.locator('.coach-chat .live-pill').innerText(), /Ready/)
 await page.screenshot({ path: `${out}/desktop-coach.png`, fullPage: true })
 const messagesBefore = await page.locator('.chat-message').count()
 await page.locator('.prompt-cloud button', { hasText: 'What should I study today?' }).click()

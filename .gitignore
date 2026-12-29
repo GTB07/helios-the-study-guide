@@ -1,10 +1,17 @@
 # Local environment and credential files
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 *.p12
 *.pfx
+
+# Local backend database and textbook index (generated at runtime)
+server/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 
 # Local preview helper and archive files (not part of the app source)
 start-helios-preview.vbs

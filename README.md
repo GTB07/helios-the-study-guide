@@ -10,7 +10,7 @@
 >
 > The app is fully static: the live link does not depend on any laptop or local server.
 
-HELIOS, the study guide, is a friendly, local-first study planner. It turns a week of study sessions into a winding study trail, a diagram of your revision landscape, goal progress, revision signals and a searchable study log. There is no account, server or database — everything lives in the browser.
+HELIOS, the study guide, is a friendly, local-first study planner. It turns a week of study sessions into a winding study trail, a diagram of your revision landscape, goal progress, revision signals and a searchable study log. There is no account; by default everything lives in the browser. An optional local backend adds an AI coach and a textbook library on your own machine.
 
 The app was previously known as StudySprint. The full rebrand keeps the same local-first study data and adds a HELIOS identity, a new sun-and-trail mark, and a user-selectable light or dark appearance.
 
@@ -28,7 +28,8 @@ The visual direction is a solar almanac: a warm paper field, deep night-blue ins
 - **Search and filter** the full record history by subject, keyword and date range.
 - **Track the week** against a configurable goal, with a study trail, subject breakdown and exam countdown.
 - **Get smart alerts** generated from the current data, including date-based inactivity, goal shortfall and low-confidence signals.
-- **Ask the local coach** with a suggested prompt or by typing a question. The coach routes typed questions about subjects, goals, confidence, avoidance and streaks through transparent local rules — no remote AI.
+- **Ask the local coach** with a suggested prompt or by typing a question. By default the coach routes typed questions about subjects, goals, confidence, avoidance and streaks through transparent local rules — no remote AI.
+- **Opt in to an AI coach and textbook RAG** by running the optional local Node + SQLite backend described below. Upload `.pdf`, `.txt` or `.md` textbooks; the coach searches them for relevant passages and cites them in its answers. Without the backend, the app stays static and the textbook panel is not shown.
 - **Read the revision landscape** on the coach screen: each subject is a bubble sized by time and ringed with a suggested revision order. Pick a stop to see confidence, recency and a coach note, then log a session for that subject in one click.
 - **Choose light or dark appearance** from the header, footer or settings dialog. The choice is saved locally and applied before React loads, so there is no flash of the wrong theme.
 - **Open with a solar week** — a short HELIOS orrery animation plays once per browser session. Click, tap or press any key to skip it; reduced-motion users never see it.
@@ -120,21 +121,97 @@ The mark is a small sun rising over a dashed learning trail: a yellow sun for th
 
 ## Run locally
 
-Requires **Node.js 20.19+** (or a newer current release) and npm.
+Requires **Node.js 22.13+** (the backend uses the built-in `node:sqlite` module) and npm.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite, usually `http://localhost:5173`.
+Open the local URL printed by Vite, usually `http://localhost:5173`. This is the default static, browser-only app: no server, database, environment variables or API keys are needed.
 
 ```bash
-npm run build    # Type-check and create a production build in dist/
-npm run preview  # Serve the production build locally
-npm test         # Run the unit suite
-npm run lint     # Run Oxlint
+npm run build        # Type-check and create a production build in dist/
+npm run preview      # Serve the production build locally
+npm test             # Run the unit and backend test suites
+npm run test:server  # Run only the backend API and RAG tests
+npm run lint         # Run Oxlint
+npm run server       # Start the optional local backend (see below)
 ```
+
+## Optional local AI backend (Node + SQLite)
+
+The public site is fully static. When you want a real AI coach or want to ask questions about your own textbooks, run the small local API in `server/`:
+
+- **AI coach** — `POST /api/coach` sends your question, recent chat and a short summary of your week to any OpenAI-compatible `/chat/completions` provider (OpenAI, OpenRouter, Groq, a local Ollama server and so on) and returns the reply with citations.
+- **Textbook RAG** — upload `.pdf`, `.txt`, `.md` or `.markdown` files up to 10 MB. The server extracts text (page by page for PDFs), splits it into overlapping chunks of about 1,000 characters, stores them in SQLite with an FTS5 full-text index, and retrieves the five best-matching chunks for each question. PDF extraction is text-based, so scanned image-only PDFs are rejected with a clear message.
+- **Local library** — documents, chunks and the index live in `server/data/helios.sqlite`, which is gitignored. Uploads never go to the browser's `localStorage` and are never committed.
+
+### 1. Start the backend
+
+```bash
+cp .env.example .env     # then edit .env with your provider details
+npm run server
+```
+
+The API listens on `http://127.0.0.1:8787` by default. Environment variables are read from `.env` (if present) or from the shell:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL of an OpenAI-compatible API |
+| `LLM_MODEL` | — | Model name, e.g. `gpt-4o-mini` or `llama3.2` |
+| `LLM_API_KEY` | — | API key. Not required for a local endpoint such as Ollama |
+| `HOST` / `PORT` | `127.0.0.1` / `8787` | Where the API listens |
+| `DB_PATH` | `server/data/helios.sqlite` | SQLite database file (`:memory:` also works) |
+| `CORS_ORIGINS` | Local Vite/preview origins and `https://gtb07.github.io` | Comma-separated browser origins allowed to call the API |
+| `VITE_API_URL` | unset | Frontend setting read by Vite; set it to the API URL to switch the UI to AI mode |
+
+Example for a local Ollama model (no API key needed):
+
+```bash
+LLM_BASE_URL=http://127.0.0.1:11434/v1
+LLM_MODEL=llama3.2
+```
+
+If `LLM_MODEL` is missing, or a remote `LLM_BASE_URL` has no `LLM_API_KEY`, the backend still runs and stores textbooks, but `/api/coach` returns `503 llm_not_configured`. The UI stays on the built-in local coach.
+
+### 2. Connect the frontend
+
+In a second terminal, add the API URL to `.env` and start Vite:
+
+```bash
+# add this line to .env
+VITE_API_URL=http://127.0.0.1:8787
+
+npm run dev
+```
+
+The Coach screen adapts to what is available:
+
+| State | Pill | Behaviour |
+| --- | --- | --- |
+| Static build, no `VITE_API_URL` | `Ready` | Unchanged local rule-based coach; no backend requests and no textbook panel |
+| Configured, backend unreachable | `Local fallback` | Explains the backend is offline and answers locally |
+| Backend online, no LLM configured | `Local` | Textbook library works; answers use the local coach |
+| Backend online, LLM configured | `AI ready` | Typed questions and suggested prompts call `/api/coach`, answers cite textbook sources, and the textbook library appears in the sidebar. If a request fails, a notice explains why and the coach falls back to a local answer |
+
+Only the question, up to six recent chat messages and a short summary of your week are sent to the AI provider. Study sessions themselves stay in your browser. The textbook library and deletion actions are only rendered when `VITE_API_URL` is set. Leave `VITE_API_URL` unset for the default static build and for deployments like GitHub Pages.
+
+### API reference
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Service status, whether the LLM is configured and library counts |
+| `GET` | `/api/documents` | List uploaded textbooks |
+| `POST` | `/api/documents` | Upload one textbook in a multipart `file` field (`.pdf`, `.txt`, `.md`, `.markdown`; max 10 MB) |
+| `DELETE` | `/api/documents/:id` | Remove a textbook and its indexed chunks |
+| `POST` | `/api/coach` | Ask the coach with `{ "message": "...", "context": "...", "history": [{ "role": "user" or "assistant", "text": "..." }] }` |
+
+Errors use the shape `{ "error": { "code": "...", "message": "..." } }`. Requests from browser origins not listed in `CORS_ORIGINS` are rejected with `403`; non-browser clients without an `Origin` header (curl, tests) are allowed.
+
+The backend tests run against an in-memory SQLite database and a mock OpenAI-compatible server, so they need no API key or network access.
+
+> **Local use only.** The API has no accounts or authentication. It binds to `127.0.0.1` by default and keeps textbook data on your machine. Do not expose it to the public internet as-is.
 
 ## QA scripts
 
@@ -163,8 +240,9 @@ node scripts/qa-docs.mjs        # regenerate the README screenshots, including t
 
 ## Data, privacy and reset
 
-- No login, backend, analytics, cookies or external requests for study data.
-- Sessions persist in the browser using `localStorage` key `helios:state:v1`.
+- No login, analytics or cookies. The default static build has no backend and makes no external request for study data.
+- The optional local backend only receives data when you run it and set `VITE_API_URL`. When AI mode is on, your question, recent chat and a short week summary are sent from your local backend to the configured LLM provider, including any matching textbook excerpts. Uploaded textbooks are stored locally in `server/data/helios.sqlite`.
+- Sessions persist in the browser using `localStorage` key `helios:state:v1`; switching to the backend does not move them.
 - Existing data in the pre-rebrand `studysprint:state:v1` key is read once on load, then written to the new HELIOS key; the legacy key is removed after the next successful save.
 - Saved data is shape-checked and sanitized on load; invalid data is ignored and regenerated.
 - **Settings → Start fresh** clears the session data while keeping your current goal. **Load sample week** restores the fictional scenario at any time.
@@ -198,7 +276,7 @@ The interface uses a solar-almanac system rather than a generic card grid:
 
 - **OpenCode** — AI coding agent used to plan, implement, test and document the project.
 - **DeepSeek V4.1 Flash Free** — model powering this OpenCode session.
-- No runtime AI, LLM or API is used by the app. The coach is a deterministic local rule engine in `src/lib/coach.ts`.
+- The default app uses no runtime AI, LLM or API: the coach is a deterministic local rule engine in `src/lib/coach.ts`. The optional local backend can call an OpenAI-compatible LLM when you configure one; no keys, accounts or provider access are included.
 
 ### Runtime libraries and assets
 
@@ -206,6 +284,7 @@ The interface uses a solar-almanac system rather than a generic card grid:
 - **lucide-react** icons
 - **Bricolage Grotesque** and **DM Sans** fonts, served through Google Fonts under the SIL Open Font License
 - Original CSS, SVG favicon, HELIOS sun-and-trail mark, and the StudyTrail and LearningMap SVG/CSS illustrations
+- Optional local backend: **Express 5**, **Multer** and **unpdf**, with SQLite FTS5 through Node's built-in `node:sqlite` module
 
 ### Build, development and QA
 
@@ -232,7 +311,7 @@ No API keys, credentials or secrets are included in this repository.
 helios-the-study-guide/
 ├── .github/
 │   └── workflows/
-│       ├── ci.yml                  Unit tests, lint and production build
+│       ├── ci.yml                  Unit/API tests, lint and production build
 │       └── pages.yml               GitHub Pages build and deployment
 ├── docs/
 │   └── screenshots/                Light, dark, mobile and entrance captures
@@ -243,9 +322,16 @@ helios-the-study-guide/
 │   ├── qa-flows.mjs                End-to-end feature and storage QA
 │   ├── qa-home.mjs                 Desktop and mobile smoke screenshots
 │   └── qa-responsive.mjs           Width, theme and reduced-motion QA
+├── server/
+│   ├── app.mjs                     Express API routes, CORS and error handling
+│   ├── config.mjs                  Environment defaults and .env loading
+│   ├── db.mjs                      SQLite schema and FTS5 index
+│   ├── index.mjs                   Local API server entry point
+│   ├── llm.mjs                     OpenAI-compatible chat completion client
+│   └── rag.mjs                     PDF/text extraction, chunking, indexing and search
 ├── src/
 │   ├── components/
-│   │   ├── Coach.tsx               Local coach chat and revision landscape
+│   │   ├── Coach.tsx               Coach chat, AI mode and revision landscape
 │   │   ├── Confidence.tsx          Confidence selector
 │   │   ├── Dashboard.tsx           Weekly goal, trail, alerts and recent log
 │   │   ├── EntranceIntro.tsx       Once-per-session solar entrance
@@ -255,8 +341,10 @@ helios-the-study-guide/
 │   │   ├── SessionForm.tsx         Shared add/edit form and validation
 │   │   ├── SettingsModal.tsx       Goal, exam, theme, export and reset tools
 │   │   ├── StudyTrail.tsx          Seven-day study trail visualisation
+│   │   ├── TextbookLibrary.tsx     Textbook upload, list and delete panel
 │   │   └── Toast.tsx               Lightweight feedback messages
 │   ├── lib/
+│   │   ├── api.ts                  Typed client for the optional local backend
 │   │   ├── coach.ts                Deterministic coach response engine
 │   │   ├── date.ts                 Local calendar maths and rolling windows
 │   │   ├── demo.ts                 Relative-date fictional sample state
@@ -272,7 +360,9 @@ helios-the-study-guide/
 │   ├── index.css                   Tokens, themes and base layout
 │   └── ui.css                      Solar-almanac interface layer
 ├── tests/
-│   └── metrics.test.ts             Vitest coverage for dates, goals and alerts
+│   ├── metrics.test.ts             Vitest coverage for dates, goals and alerts
+│   └── server.test.mjs             Vitest coverage for the API, RAG and LLM proxy
+├── .env.example                    Backend and Vite configuration template
 ├── .gitignore
 ├── .nvmrc
 ├── .oxlintrc.json
@@ -294,7 +384,9 @@ The CSS is intentionally split into a token/base layer and an interface layer ra
 
 The unit suite covers the rolling seven-day boundary, real and impossible date validation, goal shortfall and percentage, excluded older sessions, subject ordering, weakest-subject selection, required alert copy, alert removal after adding a session, streak behaviour, empty state and exam countdown.
 
-Local end-to-end QA exercises the once-per-session entrance and its skip path, add, validation, refresh persistence, edit, delete/undo, search, subject filters, date filters, goal changes, required alerts, revision-map selection and subject prefill, JSON backup download, start fresh, load sample week, future-date validation and mobile navigation with no browser-console errors. It also checks theme switching and persistence, typed coach questions, the active `helios:state:v1` key, and migration from the legacy StudySprint key. Responsive QA checks every main view, the session and settings dialogs at six widths, runs a dark-theme overflow pass, and includes a reduced-motion pass that confirms the entrance is skipped. The required features are also covered by unit tests for the seven-day window, goal shortfall, weakest subject, required alert copy, alert removal after a recent session, streak and exam countdown. The latest local run passed 15/15 unit tests, the full Playwright feature flow and every responsive viewport from 320px to 1440px in both themes, with no console errors or horizontal overflow.
+The backend suite covers environment parsing (including key-less local LLM endpoints), text normalisation, chunk sizing and overlap, search-term extraction, CORS allow/deny behaviour, `.txt` and real PDF uploads, FTS5 retrieval with page numbers, upload validation, textbook deletion and index cleanup, `/api/coach` validation and `503` when no LLM is configured, and the full LLM proxy flow against a mock OpenAI-compatible server (system prompt contents, retrieved excerpts, student context, history, citations, `502` on provider errors and malformed requests).
+
+Local end-to-end QA exercises the once-per-session entrance and its skip path, add, validation, refresh persistence, edit, delete/undo, search, subject filters, date filters, goal changes, required alerts, revision-map selection and subject prefill, JSON backup download, start fresh, load sample week, future-date validation and mobile navigation with no browser-console errors. It also checks theme switching and persistence, typed coach questions, the active `helios:state:v1` key, and migration from the legacy StudySprint key. Responsive QA checks every main view, the session and settings dialogs at six widths, runs a dark-theme overflow pass, and includes a reduced-motion pass that confirms the entrance is skipped. A separate full-stack browser pass against the local backend and a mock LLM checks AI answers with textbook citations, textbook upload and deletion through the UI, provider-failure fallback, the backend-offline fallback and the backend-without-LLM state. The latest local run passed all 31 Vitest tests (15 frontend, 16 backend), the full Playwright feature flow, every responsive viewport from 320px to 1440px in both themes, and the full-stack backend flow, with no unexpected console errors or horizontal overflow.
 
 ## Deployment
 
@@ -304,13 +396,15 @@ Deployment is handled by **GitHub Pages** using `.github/workflows/pages.yml`; t
 
 The production build uses a relative asset base, so it works at the project URL without hard-coded root paths. The favicon is relative for the same reason.
 
-No server, database, environment variables or API keys are required. The public link stays live while the repository and Pages site remain public, independently of the laptop used for development.
+The deployed site needs no server, database, environment variables or API keys. The Pages workflow never sets `VITE_API_URL`, so the public build stays static and browser-only; the optional backend runs only on the machine where you start it. The public link stays live while the repository and Pages site remain public, independently of the laptop used for development.
 
 ## Known limits
 
 - The app is intentionally single-device and browser-local; it has no account system or sync.
 - The theme preference is stored per browser, like the study data.
-- The local coach is a transparent rule engine with typed keyword routing, not a conversational external AI. It will say when it cannot map a question instead of inventing an answer.
+- The default coach is a transparent rule engine with typed keyword routing, not a conversational external AI. It will say when it cannot map a question instead of inventing an answer.
+- AI mode is optional and depends on the provider you configure. Answers can be wrong even when textbook excerpts are cited, so check important facts; retrieval is keyword-based FTS5, not semantic embeddings, and scanned image-only PDFs are not OCR'd.
+- The optional backend has no accounts or authentication and is intended for local use only.
 - Sample data is fictional and should not be used as real academic evidence.
 - The JSON download is a backup only; there is no import flow.
 - The study trail is decorative; the accessible daily values are rendered as normal text.
