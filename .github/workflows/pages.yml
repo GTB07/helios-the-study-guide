@@ -37,6 +37,12 @@ jobs:
         run: npm run lint
 
       - name: Build production bundle
+        # Pages is still static hosting. This opt-in URL lets the browser on
+        # this laptop reach the HELIOS backend at 127.0.0.1:8787 when it is
+        # running; the browser asks for local network access once. Everywhere
+        # else the app falls back to its built-in local coach.
+        env:
+          VITE_API_URL: http://127.0.0.1:8787
         run: npm run build
 
       - name: Configure Pages

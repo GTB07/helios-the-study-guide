@@ -15,8 +15,12 @@ import {
   apiEnabled,
   askAiCoach,
   getBackendHealth,
+  getLoopbackAccessState,
+  loopbackAccessRequired,
+  observeLoopbackAccess,
   type BackendHealth,
   type CoachSource,
+  type LoopbackAccessState,
 } from '../lib/api'
 import {
   answerCoachPrompt,
@@ -44,7 +48,14 @@ interface CoachProps {
   onViewRecords: () => void
 }
 
-type CoachMode = 'local' | 'checking' | 'offline' | 'local-no-llm' | 'ai'
+type CoachMode =
+  | 'local'
+  | 'checking'
+  | 'connect'
+  | 'blocked'
+  | 'offline'
+  | 'local-no-llm'
+  | 'ai'
 
 interface ChatMessage {
   id: number
@@ -80,10 +91,14 @@ function CoachChat({
   metrics,
   sessions,
   mode,
+  onConnect,
+  onRetryAccess,
 }: {
   metrics: DashboardMetrics
   sessions: StudySession[]
   mode: CoachMode
+  onConnect: () => void
+  onRetryAccess: () => void
 }) {
   const [asked, setAsked] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState('')
@@ -232,11 +247,13 @@ function CoachChat({
       ? 'AI ready'
       : mode === 'checking'
         ? 'Checking…'
-        : mode === 'offline'
-          ? 'Local fallback'
-          : mode === 'local-no-llm'
-            ? 'Local'
-            : 'Ready'
+        : mode === 'connect'
+          ? 'Connect AI'
+          : mode === 'offline' || mode === 'blocked'
+            ? 'Local fallback'
+            : mode === 'local-no-llm'
+              ? 'Local'
+              : 'Ready'
 
   return (
     <section className="panel coach-chat">
@@ -253,11 +270,45 @@ function CoachChat({
           </p>
         </div>
         <span
-          className={`live-pill${mode === 'offline' ? ' live-pill--offline' : ''}`}
+          className={`live-pill${
+            mode === 'offline' || mode === 'blocked'
+              ? ' live-pill--offline'
+              : mode === 'connect'
+                ? ' live-pill--connect'
+                : ''
+          }`}
         >
           <span className="status-dot" /> {pillLabel}
         </span>
       </div>
+
+      {mode === 'connect' ? (
+        <div className="coach-connect" role="status">
+          <p>
+            <strong>Use the AI coach on this device.</strong> Connect this page
+            to the HELIOS backend running here. Your browser may ask to allow
+            local network access; without it, the built-in local coach keeps
+            working.
+          </p>
+          <button type="button" onClick={onConnect}>
+            Connect AI
+          </button>
+        </div>
+      ) : null}
+
+      {mode === 'blocked' ? (
+        <div className="coach-connect coach-connect--blocked" role="status">
+          <p>
+            <strong>Local network access is blocked for this site.</strong> Open
+            the site controls next to the address bar, allow{' '}
+            <em>Loopback network</em>, then check again. The built-in local
+            coach keeps working either way.
+          </p>
+          <button type="button" onClick={onRetryAccess}>
+            Check again
+          </button>
+        </div>
+      ) : null}
 
       <div
         className="chat-stream"
@@ -342,9 +393,13 @@ function CoachChat({
           ? 'AI answers come from your local backend and can cite uploaded textbooks. Only your question, recent chat and a short week summary are sent.'
           : mode === 'local-no-llm'
             ? 'Backend online, but no LLM is configured yet. Using the transparent local rule-based coach.'
-            : mode === 'offline'
-              ? 'Local AI backend is offline. Using the transparent rule-based coach — nothing leaves your browser.'
-              : 'This is a transparent rule-based coach. Nothing leaves your browser.'}
+            : mode === 'connect'
+              ? 'Connect this page to the HELIOS backend on this device to turn on the AI coach. Until then, the transparent local coach is used.'
+              : mode === 'blocked'
+                ? 'Local network access is blocked for this site. Using the transparent rule-based coach — nothing leaves your browser.'
+                : mode === 'offline'
+                  ? 'Local AI backend is offline. Using the transparent rule-based coach — nothing leaves your browser.'
+                  : 'This is a transparent rule-based coach. Nothing leaves your browser.'}
       </p>
     </section>
   )
@@ -359,13 +414,20 @@ export function Coach({
 }: CoachProps) {
   const insights = generateCoachInsights(metrics, sessions)
   const maxMinutes = Math.max(...metrics.dailyPoints.map((point) => point.minutes), 1)
+  const gated = apiEnabled && loopbackAccessRequired
+  const [access, setAccess] = useState<LoopbackAccessState | 'checking'>(
+    gated ? 'checking' : 'granted',
+  )
   const [backendState, setBackendState] = useState<
     'checking' | 'ready' | 'offline'
-  >(apiEnabled ? 'checking' : 'offline')
+  >(apiEnabled && !gated ? 'checking' : 'offline')
   const [health, setHealth] = useState<BackendHealth | null>(null)
+  const [connectAttempted, setConnectAttempted] = useState(false)
+  const connectingRef = useRef(false)
 
-  const refreshHealth = useCallback(async () => {
+  const refreshHealth = useCallback(async (showChecking = false) => {
     if (!apiEnabled) return
+    if (showChecking) setBackendState('checking')
     try {
       setHealth(await getBackendHealth())
       setBackendState('ready')
@@ -376,21 +438,65 @@ export function Coach({
   }, [])
 
   useEffect(() => {
-    if (!apiEnabled) return
+    if (!gated) return
+    let cancelled = false
+    let stop: (() => void) | undefined
+    void observeLoopbackAccess((state) => {
+      if (!cancelled) setAccess(state)
+    }).then((cleanup) => {
+      if (cancelled) cleanup()
+      else stop = cleanup
+    })
+    return () => {
+      cancelled = true
+      stop?.()
+    }
+  }, [gated])
+
+  const canReachBackend = apiEnabled && (!gated || access === 'granted')
+
+  useEffect(() => {
+    if (!canReachBackend || connectingRef.current) return
     // Reading backend status is external synchronization.
     // oxlint-disable-next-line react/set-state-in-effect
-    void refreshHealth()
+    void refreshHealth(true)
+  }, [canReachBackend, refreshHealth])
+
+  const connectBackend = useCallback(() => {
+    // Runs directly from the click so the browser sees a user gesture when it
+    // asks for loopback network permission.
+    connectingRef.current = true
+    setConnectAttempted(true)
+    void refreshHealth(true).finally(() => {
+      connectingRef.current = false
+    })
   }, [refreshHealth])
+
+  const retryAccess = useCallback(async () => {
+    if (!gated) return
+    setAccess(await getLoopbackAccessState())
+  }, [gated])
 
   const coachMode: CoachMode = !apiEnabled
     ? 'local'
-    : backendState === 'checking'
+    : gated && access === 'checking'
       ? 'checking'
-      : backendState === 'offline'
-        ? 'offline'
-        : health?.llm.configured
-          ? 'ai'
-          : 'local-no-llm'
+      : gated &&
+          (access === 'prompt' ||
+            (access === 'unsupported' &&
+              !(connectAttempted && backendState === 'offline')))
+        ? backendState === 'checking'
+          ? 'checking'
+          : 'connect'
+        : gated && access === 'denied'
+          ? 'blocked'
+          : backendState === 'checking'
+            ? 'checking'
+            : backendState === 'offline'
+              ? 'offline'
+              : health?.llm.configured
+                ? 'ai'
+                : 'local-no-llm'
 
   return (
     <div className="page page--coach">
@@ -421,7 +527,15 @@ export function Coach({
       </header>
 
       <div className="coach-layout">
-        <CoachChat metrics={metrics} sessions={sessions} mode={coachMode} />
+        <CoachChat
+          metrics={metrics}
+          sessions={sessions}
+          mode={coachMode}
+          onConnect={connectBackend}
+          onRetryAccess={() => {
+            void retryAccess()
+          }}
+        />
 
         <aside className="coach-aside">
           <section className="panel coach-week-panel">
@@ -509,7 +623,13 @@ export function Coach({
             </section>
           ) : null}
 
-          <TextbookLibrary onLibraryChange={refreshHealth} />
+          {canReachBackend && backendState === 'ready' ? (
+            <TextbookLibrary
+              onLibraryChange={() => {
+                void refreshHealth()
+              }}
+            />
+          ) : null}
         </aside>
       </div>
 

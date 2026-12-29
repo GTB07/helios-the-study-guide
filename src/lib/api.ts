@@ -59,6 +59,90 @@ export const apiBase = (import.meta.env.VITE_API_URL ?? '')
   .replace(/\/+$/, '')
 export const apiEnabled = apiBase.length > 0
 
+export type LoopbackAccessState = 'granted' | 'prompt' | 'denied' | 'unsupported'
+
+type LocalNetworkRequestInit = RequestInit & {
+  targetAddressSpace?: 'local' | 'loopback'
+}
+
+export function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host === '::1' || host === '0:0:0:0:0:0:0:1') return true
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  return Boolean(ipv4 && ipv4[1] === '127')
+}
+
+// A public HTTPS page (for example GitHub Pages) that calls the HTTP backend on
+// 127.0.0.1 crosses from the public address space into loopback. Chrome 142+
+// gates that behind the "loopback-network" Local Network Access permission.
+export function requiresLoopbackPermission(
+  apiUrl: string,
+  pageHostname: string,
+): boolean {
+  if (!apiUrl || !pageHostname || isLoopbackHostname(pageHostname)) return false
+  try {
+    const host = new URL(apiUrl, `https://${pageHostname}`).hostname
+    return isLoopbackHostname(host)
+  } catch {
+    return false
+  }
+}
+
+function resolveApiHostname(): string {
+  if (!apiEnabled || typeof window === 'undefined') return ''
+  try {
+    return new URL(apiBase, window.location.href).hostname
+  } catch {
+    return ''
+  }
+}
+
+const apiTargetsLoopback = isLoopbackHostname(resolveApiHostname())
+
+export const loopbackAccessRequired =
+  apiEnabled &&
+  typeof window !== 'undefined' &&
+  requiresLoopbackPermission(apiBase, window.location.hostname)
+
+export async function getLoopbackAccessState(): Promise<LoopbackAccessState> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+      return 'unsupported'
+    }
+    const status = await navigator.permissions.query({
+      name: 'loopback-network' as PermissionName,
+    })
+    return status.state
+  } catch {
+    // Browsers without the granular permission fail the query. Treat them as
+    // unsupported so the UI can still try the request from a button click.
+    return 'unsupported'
+  }
+}
+
+export async function observeLoopbackAccess(
+  onChange: (state: LoopbackAccessState) => void,
+): Promise<() => void> {
+  let status: PermissionStatus
+  try {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+      onChange('unsupported')
+      return () => {}
+    }
+    status = await navigator.permissions.query({
+      name: 'loopback-network' as PermissionName,
+    })
+  } catch {
+    onChange('unsupported')
+    return () => {}
+  }
+  const notify = () => onChange(status.state)
+  notify()
+  status.addEventListener('change', notify)
+  return () => status.removeEventListener('change', notify)
+}
+
 interface ApiErrorBody {
   error?: {
     code?: string
@@ -69,7 +153,12 @@ interface ApiErrorBody {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(`${apiBase}${path}`, init)
+    const requestInit: LocalNetworkRequestInit = apiTargetsLoopback
+      ? { ...init, targetAddressSpace: 'loopback' }
+      : { ...init }
+    response = await fetch(
+      new Request(`${apiBase}${path}`, requestInit as RequestInit),
+    )
   } catch {
     throw new ApiError(
       'Could not reach the local AI backend. Is `npm run server` running?',

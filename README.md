@@ -8,7 +8,7 @@
 > - **Source repository:** [GTB07/helios-the-study-guide](https://github.com/GTB07/helios-the-study-guide)
 > - **Live app:** [Open HELIOS, the study guide](https://gtb07.github.io/helios-the-study-guide/)
 >
-> The app is fully static: the live link does not depend on any laptop or local server.
+> The live site is hosted as static files on GitHub Pages. On the laptop running the optional local backend (`http://127.0.0.1:8787`), the same page can connect to it for the AI coach and textbook library; everywhere else it falls back to the built-in local coach.
 
 HELIOS, the study guide, is a friendly, local-first study planner. It turns a week of study sessions into a winding study trail, a diagram of your revision landscape, goal progress, revision signals and a searchable study log. There is no account; by default everything lives in the browser. An optional local backend adds an AI coach and a textbook library on your own machine.
 
@@ -29,7 +29,7 @@ The visual direction is a solar almanac: a warm paper field, deep night-blue ins
 - **Track the week** against a configurable goal, with a study trail, subject breakdown and exam countdown.
 - **Get smart alerts** generated from the current data, including date-based inactivity, goal shortfall and low-confidence signals.
 - **Ask the local coach** with a suggested prompt or by typing a question. By default the coach routes typed questions about subjects, goals, confidence, avoidance and streaks through transparent local rules — no remote AI.
-- **Opt in to an AI coach and textbook RAG** by running the optional local Node + SQLite backend described below. Upload `.pdf`, `.txt` or `.md` textbooks; the coach searches them for relevant passages and cites them in its answers. Without the backend, the app stays static and the textbook panel is not shown.
+- **Opt in to an AI coach and textbook RAG** by running the optional local Node + SQLite backend described below. Upload `.pdf`, `.txt` or `.md` textbooks; the coach searches them for relevant passages and cites them in its answers. Without the backend, the app stays local and the textbook panel is not shown.
 - **Read the revision landscape** on the coach screen: each subject is a bubble sized by time and ringed with a suggested revision order. Pick a stop to see confidence, recency and a coach note, then log a session for that subject in one click.
 - **Choose light or dark appearance** from the header, footer or settings dialog. The choice is saved locally and applied before React loads, so there is no flash of the wrong theme.
 - **Open with a solar week** — a short HELIOS orrery animation plays once per browser session. Click, tap or press any key to skip it; reduced-motion users never see it.
@@ -141,7 +141,9 @@ npm run server       # Start the optional local backend (see below)
 
 ## Optional local AI backend (Node + SQLite)
 
-The public site is fully static. When you want a real AI coach or want to ask questions about your own textbooks, run the small local API in `server/`:
+GitHub Pages can only host static files. The public site is built with `VITE_API_URL=http://127.0.0.1:8787`, so when it is opened in a browser on the same laptop that is running the backend below, it connects to that local API. No backend, database or API key runs on GitHub. On any other device — or when the backend is stopped — `127.0.0.1:8787` is unreachable and the page falls back to the built-in local coach.
+
+The backend in `server/` provides:
 
 - **AI coach** — `POST /api/coach` sends your question, recent chat and a short summary of your week to any OpenAI-compatible `/chat/completions` provider (OpenAI, OpenRouter, Groq, a local Ollama server and so on) and returns the reply with citations.
 - **Textbook RAG** — upload `.pdf`, `.txt`, `.md` or `.markdown` files up to 10 MB. The server extracts text (page by page for PDFs), splits it into overlapping chunks of about 1,000 characters, stores them in SQLite with an FTS5 full-text index, and retrieves the five best-matching chunks for each question. PDF extraction is text-based, so scanned image-only PDFs are rejected with a clear message.
@@ -194,11 +196,24 @@ The Coach screen adapts to what is available:
 | State | Pill | Behaviour |
 | --- | --- | --- |
 | Static build, no `VITE_API_URL` | `Ready` | Unchanged local rule-based coach; no backend requests and no textbook panel |
+| Public page, loopback permission not granted yet | `Connect AI` | Shows a Connect AI button; no backend request is made until it is clicked |
+| Loopback permission denied | `Local fallback` | Explains how to re-allow local network access in site settings; the local coach still works |
 | Configured, backend unreachable | `Local fallback` | Explains the backend is offline and answers locally |
 | Backend online, no LLM configured | `Local` | Textbook library works; answers use the local coach |
 | Backend online, LLM configured | `AI ready` | Typed questions and suggested prompts call `/api/coach`, answers cite textbook sources, and the textbook library appears in the sidebar. If a request fails, a notice explains why and the coach falls back to a local answer |
 
-Only the question, up to six recent chat messages and a short summary of your week are sent to the AI provider. Study sessions themselves stay in your browser. The textbook library and deletion actions are only rendered when `VITE_API_URL` is set. Leave `VITE_API_URL` unset for the default static build and for deployments like GitHub Pages.
+Only the question, up to six recent chat messages and a short summary of your week are sent to the AI provider. Study sessions themselves stay in your browser. The textbook library and deletion actions are only rendered when the backend is reachable. Leave `VITE_API_URL` unset for a purely static build with no backend code path; the GitHub Pages workflow sets it to `http://127.0.0.1:8787` so the live site can reach the backend on the demo laptop.
+
+### Connect the live GitHub Pages site (same laptop only)
+
+The Pages workflow builds the public bundle with `VITE_API_URL=http://127.0.0.1:8787`, so the live link can use the local backend without hosting anything publicly:
+
+1. Start the backend on the laptop (`npm run server`) with `CORS_ORIGINS` containing `https://gtb07.github.io` (it is in the default list and `.env.example`). The live site and the local dev site share `server/data/helios.sqlite` on this laptop.
+2. Open **https://gtb07.github.io/helios-the-study-guide/** in Chrome or Edge on the **same laptop** and go to **Coach**.
+3. Chrome's **Local Network Access** protection applies when a public HTTPS page calls `http://127.0.0.1`. The first time, the Coach shows **Connect AI**; click it and choose **Allow** when Chrome asks to let the site access devices on your local network / loopback. Chrome remembers the choice per site. You can change it later in the site controls next to the address bar under **Loopback network**.
+4. The pill changes to **AI ready** and the textbook library appears. If the backend is not running, the pill shows **Local fallback** and the built-in local coach answers instead. If the permission is denied, the Coach explains how to re-enable it and keeps using the local coach.
+
+Local dev (`http://localhost:5173` → `http://127.0.0.1:8787`) is loopback-to-loopback, so it does not need the Local Network Access prompt. Firefox and Safari do not expose the same permission; the **Connect AI** button still works where the browser allows the request.
 
 ### API reference
 
@@ -210,7 +225,7 @@ Only the question, up to six recent chat messages and a short summary of your we
 | `DELETE` | `/api/documents/:id` | Remove a textbook and its indexed chunks |
 | `POST` | `/api/coach` | Ask the coach with `{ "message": "...", "context": "...", "history": [{ "role": "user" or "assistant", "text": "..." }] }` |
 
-Errors use the shape `{ "error": { "code": "...", "message": "..." } }`. Requests from browser origins not listed in `CORS_ORIGINS` are rejected with `403`; non-browser clients without an `Origin` header (curl, tests) are allowed.
+Errors use the shape `{ "error": { "code": "...", "message": "..." } }`. Requests from browser origins not listed in `CORS_ORIGINS` are rejected with `403`; non-browser clients without an `Origin` header (curl, tests) are allowed. `https://gtb07.github.io` is allowed by default so the live site can call the backend on the same laptop.
 
 The backend tests run against an in-memory SQLite database and a mock OpenAI-compatible server, so they need no API key or network access.
 
@@ -218,7 +233,7 @@ The backend tests run against an in-memory SQLite database and a mock OpenAI-com
 
 ## QA scripts
 
-The Playwright scripts expect the preview server at `http://127.0.0.1:4173`; set `QA_BASE` to point them at a different URL:
+The Playwright scripts expect the preview server at `http://127.0.0.1:4173`; set `QA_BASE` to point them at a different URL. `qa-flows.mjs` asserts the static mode (`Ready` pill and no textbook panel), so run it against a build made without `VITE_API_URL`:
 
 ```bash
 npm run build
@@ -244,7 +259,8 @@ node scripts/qa-docs.mjs        # regenerate the README screenshots, including t
 ## Data, privacy and reset
 
 - No login, analytics or cookies. The default static build has no backend and makes no external request for study data.
-- The optional local backend only receives data when you run it and set `VITE_API_URL`. When AI mode is on, your question, recent chat and a short week summary are sent from your local backend to the configured LLM provider, including any matching textbook excerpts. Uploaded textbooks are stored locally in `server/data/helios.sqlite`.
+- The GitHub Pages build has `http://127.0.0.1:8787` baked in, which points to each visitor's own computer, never to a server run by this project. The browser only connects there after its Local Network Access permission is granted, and nothing is sent to GitHub or the project author.
+- The optional local backend only receives data when you run it. When AI mode is on, your question, recent chat and a short week summary are sent from your local backend to the configured LLM provider, including any matching textbook excerpts. Uploaded textbooks are stored locally in `server/data/helios.sqlite`.
 - Sessions persist in the browser using `localStorage` key `helios:state:v1`; switching to the backend does not move them.
 - Existing data in the pre-rebrand `studysprint:state:v1` key is read once on load, then written to the new HELIOS key; the legacy key is removed after the next successful save.
 - Saved data is shape-checked and sanitized on load; invalid data is ignored and regenerated.
@@ -298,7 +314,7 @@ The interface uses a solar-almanac system rather than a generic card grid:
 - **Oxlint** for static analysis
 - **Playwright** driving local Google Chrome for end-to-end, theme, responsive and screenshot QA
 - **Git** and **GitHub** for source control
-- **GitHub Actions** and **GitHub Pages** for continuous verification and public static deployment
+- **GitHub Actions** and **GitHub Pages** for continuous verification and public deployment
 - **Vercel** configuration included as an alternative static host
 - **Google Chrome** for browser testing
 
@@ -315,7 +331,7 @@ helios-the-study-guide/
 ├── .github/
 │   └── workflows/
 │       ├── ci.yml                  Unit/API tests, lint and production build
-│       └── pages.yml               GitHub Pages build and deployment
+│       └── pages.yml               GitHub Pages build (local API URL) and deployment
 ├── docs/
 │   └── screenshots/                Light, dark, mobile and entrance captures
 ├── public/
@@ -363,6 +379,7 @@ helios-the-study-guide/
 │   ├── index.css                   Tokens, themes and base layout
 │   └── ui.css                      Solar-almanac interface layer
 ├── tests/
+│   ├── api.test.ts                 Vitest coverage for loopback and permission helpers
 │   ├── metrics.test.ts             Vitest coverage for dates, goals and alerts
 │   └── server.test.mjs             Vitest coverage for the API, RAG and LLM proxy
 ├── .env.example                    Backend and Vite configuration template
@@ -385,11 +402,11 @@ The CSS is intentionally split into a token/base layer and an interface layer ra
 
 ## Testing coverage
 
-The unit suite covers the rolling seven-day boundary, real and impossible date validation, goal shortfall and percentage, excluded older sessions, subject ordering, weakest-subject selection, required alert copy, alert removal after adding a session, streak behaviour, empty state and exam countdown.
+The unit suite covers the rolling seven-day boundary, real and impossible date validation, goal shortfall and percentage, excluded older sessions, subject ordering, weakest-subject selection, required alert copy, alert removal after adding a session, streak behaviour, empty state and exam countdown. It also covers loopback host detection and when the browser's Local Network Access permission is required.
 
 The backend suite covers environment parsing (including key-less local LLM endpoints), text normalisation, chunk sizing and overlap, search-term extraction, CORS allow/deny behaviour, `.txt` and real PDF uploads, FTS5 retrieval with page numbers, upload validation, textbook deletion and index cleanup, `/api/coach` validation and `503` when no LLM is configured, and the full LLM proxy flow against a mock OpenAI-compatible server (system prompt contents, retrieved excerpts, student context, history, citations, `502` on provider errors and malformed requests).
 
-Local end-to-end QA exercises the once-per-session entrance and its skip path, add, validation, refresh persistence, edit, delete/undo, search, subject filters, date filters, goal changes, required alerts, revision-map selection and subject prefill, JSON backup download, start fresh, load sample week, future-date validation and mobile navigation with no browser-console errors. It also checks theme switching and persistence, typed coach questions, the active `helios:state:v1` key, and migration from the legacy StudySprint key. Responsive QA checks every main view, the session and settings dialogs at six widths, runs a dark-theme overflow pass, and includes a reduced-motion pass that confirms the entrance is skipped. A separate full-stack browser pass against the local backend and a mock LLM checks AI answers with textbook citations, textbook upload and deletion through the UI, provider-failure fallback, the backend-offline fallback and the backend-without-LLM state. The latest local run passed all 32 Vitest tests (15 frontend, 17 backend), the full Playwright feature flow, every responsive viewport from 320px to 1440px in both themes, and the full-stack backend flow (mock LLM and a real local Ollama model), with no unexpected console errors or horizontal overflow.
+Local end-to-end QA exercises the once-per-session entrance and its skip path, add, validation, refresh persistence, edit, delete/undo, search, subject filters, date filters, goal changes, required alerts, revision-map selection and subject prefill, JSON backup download, start fresh, load sample week, future-date validation and mobile navigation with no browser-console errors. It also checks theme switching and persistence, typed coach questions, the active `helios:state:v1` key, and migration from the legacy StudySprint key. Responsive QA checks every main view, the session and settings dialogs at six widths, runs a dark-theme overflow pass, and includes a reduced-motion pass that confirms the entrance is skipped. A separate full-stack browser pass against the local backend and a mock LLM checks AI answers with textbook citations, textbook upload and deletion through the UI, provider-failure fallback, the backend-offline fallback and the backend-without-LLM state. A simulated public-origin pass checks the Local Network Access flow: no backend request before clicking **Connect AI**, the permission request, and **AI ready** once permission is granted. The latest local run passed all 34 Vitest tests (17 frontend, 17 backend), the full Playwright feature flow, every responsive viewport from 320px to 1440px in both themes, and the full-stack backend flow (mock LLM, a real local Ollama model and the simulated public-origin permission flow), with no unexpected console errors or horizontal overflow.
 
 ## Deployment
 
@@ -399,7 +416,7 @@ Deployment is handled by **GitHub Pages** using `.github/workflows/pages.yml`; t
 
 The production build uses a relative asset base, so it works at the project URL without hard-coded root paths. The favicon is relative for the same reason.
 
-The deployed site needs no server, database, environment variables or API keys. The Pages workflow never sets `VITE_API_URL`, so the public build stays static and browser-only; the optional backend runs only on the machine where you start it. The public link stays live while the repository and Pages site remain public, independently of the laptop used for development.
+The deployed site is still static files with no server, database, API keys or secrets on GitHub, and the public link stays live independently of any laptop. The Pages workflow sets `VITE_API_URL=http://127.0.0.1:8787` at build time, so the deployed bundle tries the optional backend only on the machine where a visitor has started it; `127.0.0.1` is always the visitor's own computer. On other devices the backend is unreachable and the UI stays on the built-in local coach. The **CI** workflow builds without `VITE_API_URL` to keep verifying the fully static mode.
 
 ## Known limits
 

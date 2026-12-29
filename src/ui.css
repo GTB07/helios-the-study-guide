@@ -2031,7 +2031,84 @@ h3 {
   line-height: 1.45;
 }
 
-.coach-chat__head .live-pill--offline {
+.coach-connect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 0 0 14px;
+  padding: 11px 12px;
+  border: 1px solid rgba(255, 216, 74, 0.32);
+  border-radius: 14px;
+  background: rgba(255, 216, 74, 0.08);
+  color: var(--night-ink);
+}
+
+.coach-connect p {
+  flex: 1 1 230px;
+  margin: 0;
+  color: var(--night-muted);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.coach-connect strong {
+  color: var(--night-ink);
+  font-weight: 650;
+}
+
+.coach-connect em {
+  color: var(--night-ink);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.coach-connect button {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 15px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--sun);
+  color: var(--ink-on-sun);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    filter 160ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.coach-connect button:hover {
+  filter: brightness(0.97);
+}
+
+.coach-connect button:focus-visible {
+  outline: 2px solid var(--night-ink);
+  outline-offset: 2px;
+}
+
+.coach-connect--blocked {
+  border-color: rgba(248, 242, 227, 0.22);
+  background: rgba(248, 242, 227, 0.06);
+}
+
+.coach-connect--blocked button {
+  border-color: rgba(248, 242, 227, 0.3);
+  background: transparent;
+  color: var(--night-ink);
+}
+
+.coach-connect--blocked button:hover {
+  border-color: rgba(255, 216, 74, 0.55);
+  background: rgba(255, 216, 74, 0.08);
+  filter: none;
+}
+
+.coach-chat__head .live-pill--offline,
+.coach-chat__head .live-pill--connect {
   border-color: rgba(255, 216, 74, 0.28);
   background: rgba(255, 216, 74, 0.1);
   color: #ffe6a6;
